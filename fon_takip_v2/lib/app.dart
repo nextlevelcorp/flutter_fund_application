@@ -48,10 +48,10 @@ class _HomeShellState extends State<HomeShell> {
   ];
 
   static const _dest = [
-    (Icons.space_dashboard_outlined, Icons.space_dashboard_rounded, 'Özet'),
-    (Icons.account_balance_wallet_outlined, Icons.account_balance_wallet_rounded, 'Portföy'),
-    (Icons.travel_explore_outlined, Icons.travel_explore_rounded, 'Fonlar'),
-    (Icons.settings_outlined, Icons.settings_rounded, 'Ayarlar'),
+    (Icons.show_chart_rounded, Icons.show_chart_rounded, 'Özet'),
+    (Icons.donut_large_outlined, Icons.donut_large_rounded, 'Portföy'),
+    (Icons.search_rounded, Icons.search_rounded, 'Fonlar'),
+    (Icons.tune_rounded, Icons.tune_rounded, 'Ayarlar'),
   ];
 
   @override
@@ -69,7 +69,10 @@ class _HomeShellState extends State<HomeShell> {
               destinations: [
                 for (final d in _dest)
                   NavigationRailDestination(
-                      icon: Icon(d.$1), selectedIcon: Icon(d.$2), label: Text(d.$3)),
+                    icon: Icon(d.$1),
+                    selectedIcon: Icon(d.$2),
+                    label: Text(d.$3),
+                  ),
               ],
             ),
             const VerticalDivider(width: 1),
@@ -87,14 +90,26 @@ class _HomeShellState extends State<HomeShell> {
     }
     return Scaffold(
       body: body,
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _index,
-        onDestinationSelected: (i) => setState(() => _index = i),
-        destinations: [
-          for (final d in _dest)
-            NavigationDestination(
-                icon: Icon(d.$1), selectedIcon: Icon(d.$2), label: d.$3),
-        ],
+      bottomNavigationBar: DecoratedBox(
+        decoration: BoxDecoration(
+          border: Border(
+            top: BorderSide(
+              color: Theme.of(context).colorScheme.outlineVariant,
+            ),
+          ),
+        ),
+        child: NavigationBar(
+          selectedIndex: _index,
+          onDestinationSelected: (i) => setState(() => _index = i),
+          destinations: [
+            for (final d in _dest)
+              NavigationDestination(
+                icon: Icon(d.$1),
+                selectedIcon: Icon(d.$2),
+                label: d.$3,
+              ),
+          ],
+        ),
       ),
     );
   }

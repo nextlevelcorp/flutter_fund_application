@@ -66,9 +66,12 @@ class StatTile extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
-        Text(label,
-            style: t.textTheme.labelMedium
-                ?.copyWith(color: t.colorScheme.onSurfaceVariant)),
+        Text(
+          label,
+          style: t.textTheme.labelMedium?.copyWith(
+            color: t.colorScheme.onSurfaceVariant,
+          ),
+        ),
         const SizedBox(height: 4),
         DefaultTextStyle.merge(
           style: t.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
@@ -91,11 +94,12 @@ class SectionHeader extends StatelessWidget {
       child: Row(
         children: [
           Expanded(
-            child: Text(title,
-                style: Theme.of(context)
-                    .textTheme
-                    .titleMedium
-                    ?.copyWith(fontWeight: FontWeight.w700)),
+            child: Text(
+              title,
+              style: Theme.of(
+                context,
+              ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+            ),
           ),
           if (trailing != null) trailing!,
         ],
@@ -127,19 +131,29 @@ class EmptyState extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            CircleAvatar(
-              radius: 36,
-              backgroundColor: t.colorScheme.primaryContainer,
-              child: Icon(icon, size: 34, color: t.colorScheme.onPrimaryContainer),
+            Container(
+              width: 64,
+              height: 64,
+              decoration: BoxDecoration(
+                color: t.colorScheme.surfaceContainer,
+                shape: BoxShape.circle,
+              ),
+              child: Icon(icon, size: 28, color: t.colorScheme.onSurface),
             ),
             const SizedBox(height: 16),
-            Text(title,
-                style: t.textTheme.titleLarge, textAlign: TextAlign.center),
+            Text(
+              title,
+              style: t.textTheme.titleLarge,
+              textAlign: TextAlign.center,
+            ),
             const SizedBox(height: 8),
-            Text(message,
-                textAlign: TextAlign.center,
-                style: t.textTheme.bodyMedium
-                    ?.copyWith(color: t.colorScheme.onSurfaceVariant)),
+            Text(
+              message,
+              textAlign: TextAlign.center,
+              style: t.textTheme.bodyMedium?.copyWith(
+                color: t.colorScheme.onSurfaceVariant,
+              ),
+            ),
             if (action != null) ...[const SizedBox(height: 20), action!],
           ],
         ),
@@ -178,8 +192,8 @@ class DemoBanner extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final src = ref.watch(settingsProvider.select((s) => s.source));
     final url = ref.watch(settingsProvider.select((s) => s.staticUrl));
-    final isDemo = src == SourceKind.demo ||
-        (src == SourceKind.staticJson && url.isEmpty);
+    final isDemo =
+        src == SourceKind.demo || (src == SourceKind.staticJson && url.isEmpty);
     if (!isDemo) return const SizedBox.shrink();
     final t = Theme.of(context);
     return Container(
@@ -187,17 +201,23 @@ class DemoBanner extends ConsumerWidget {
       margin: const EdgeInsets.only(bottom: 12),
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
       decoration: BoxDecoration(
-        color: t.colorScheme.tertiaryContainer,
+        color: t.colorScheme.surfaceContainer,
         borderRadius: BorderRadius.circular(14),
       ),
       child: Row(
         children: [
-          Icon(Icons.science_outlined, color: t.colorScheme.onTertiaryContainer),
+          Icon(
+            Icons.science_outlined,
+            size: 20,
+            color: t.colorScheme.onSurfaceVariant,
+          ),
           const SizedBox(width: 10),
           Expanded(
             child: Text(
-              'Demo veri kaynağı açık: fiyatlar gerçek değildir. Ayarlar\'dan değiştirebilirsiniz.',
-              style: TextStyle(color: t.colorScheme.onTertiaryContainer),
+              'Demo veri: fiyatlar gerçek değil. Ayarlar\'dan değiştirebilirsiniz.',
+              style: t.textTheme.bodySmall?.copyWith(
+                color: t.colorScheme.onSurfaceVariant,
+              ),
             ),
           ),
         ],
@@ -206,7 +226,7 @@ class DemoBanner extends ConsumerWidget {
   }
 }
 
-/// Fon kodunu gösteren yuvarlak rozet.
+/// Fon kodunu gösteren sade rozet.
 class FundAvatar extends StatelessWidget {
   const FundAvatar(this.code, {super.key, this.size = 44});
   final String code;
@@ -215,29 +235,165 @@ class FundAvatar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final palette = [
-      (scheme.primaryContainer, scheme.onPrimaryContainer),
-      (scheme.secondaryContainer, scheme.onSecondaryContainer),
-      (scheme.tertiaryContainer, scheme.onTertiaryContainer),
-    ];
-    final c = palette[code.codeUnits.fold(0, (a, b) => a + b) % palette.length];
     return Container(
       width: size,
       height: size,
       alignment: Alignment.center,
       decoration: BoxDecoration(
-        color: c.$1,
-        borderRadius: BorderRadius.circular(size * 0.32),
+        color: scheme.surfaceContainer,
+        borderRadius: BorderRadius.circular(size * 0.3),
       ),
       child: Text(
         code,
         style: TextStyle(
-          color: c.$2,
-          fontWeight: FontWeight.w800,
-          fontSize: size * (code.length > 3 ? 0.24 : 0.3),
-          letterSpacing: 0.3,
+          color: scheme.onSurface,
+          fontWeight: FontWeight.w700,
+          fontSize: size * (code.length > 3 ? 0.22 : 0.27),
+          letterSpacing: 0.2,
         ),
       ),
+    );
+  }
+}
+
+/// Hap biçiminde tekli seçim (dönem, sekme vb.).
+class PillSelector<T> extends StatelessWidget {
+  const PillSelector({
+    super.key,
+    required this.values,
+    required this.selected,
+    required this.label,
+    required this.onChanged,
+    this.expand = false,
+  });
+
+  final List<T> values;
+  final T selected;
+  final String Function(T) label;
+  final ValueChanged<T> onChanged;
+
+  /// Seçenekler genişliği eşit paylaşsın.
+  final bool expand;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context);
+    Widget pill(T v) {
+      final on = v == selected;
+      return GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () => onChanged(v),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: on ? t.colorScheme.surface : Colors.transparent,
+            borderRadius: BorderRadius.circular(10),
+            boxShadow: on
+                ? [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.08),
+                      blurRadius: 6,
+                      offset: const Offset(0, 1),
+                    ),
+                  ]
+                : null,
+          ),
+          child: Text(
+            label(v),
+            maxLines: 1,
+            style: t.textTheme.labelMedium?.copyWith(
+              fontWeight: on ? FontWeight.w600 : FontWeight.w500,
+              color: on
+                  ? t.colorScheme.onSurface
+                  : t.colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(
+        color: t.colorScheme.surfaceContainer,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Row(
+        mainAxisSize: expand ? MainAxisSize.max : MainAxisSize.min,
+        children: [
+          for (final v in values) expand ? Expanded(child: pill(v)) : pill(v),
+        ],
+      ),
+    );
+  }
+}
+
+/// Etiket solda, değer sağda tek satır.
+class InfoRow extends StatelessWidget {
+  const InfoRow(this.label, this.value, {super.key});
+  final String label;
+  final Widget value;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 9),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              label,
+              style: t.textTheme.bodyMedium?.copyWith(
+                color: t.colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ),
+          DefaultTextStyle.merge(
+            style: t.textTheme.bodyMedium?.copyWith(
+              fontWeight: FontWeight.w600,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+            child: value,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Küçük gri etiket + büyük değer.
+class Metric extends StatelessWidget {
+  const Metric(this.label, this.value, {super.key, this.sub});
+  final String label;
+  final Widget value;
+  final Widget? sub;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          label,
+          style: t.textTheme.labelMedium?.copyWith(
+            color: t.colorScheme.onSurfaceVariant,
+          ),
+        ),
+        const SizedBox(height: 4),
+        DefaultTextStyle.merge(
+          style: t.textTheme.titleMedium?.copyWith(
+            fontWeight: FontWeight.w600,
+            fontFeatures: const [FontFeature.tabularFigures()],
+          ),
+          child: value,
+        ),
+        if (sub != null) ...[const SizedBox(height: 2), sub!],
+      ],
     );
   }
 }

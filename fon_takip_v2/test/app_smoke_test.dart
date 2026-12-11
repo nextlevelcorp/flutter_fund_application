@@ -44,12 +44,49 @@ void main() {
     await container.read(transactionsProvider.notifier).add(buy);
     await tester.pumpAndSettle();
     expect(find.text('Toplam değer'), findsOneWidget);
-    expect(find.text('Portföy gelişimi'), findsOneWidget);
+    expect(find.text('Kıyasla'), findsOneWidget);
+    // Demo piyasa verisiyle karşılaştırma lejantı ve "aynı parayla" bölümü.
+    expect(find.text('Altın'), findsWidgets);
+    expect(find.text('BIST 100'), findsWidgets);
+    await tester.drag(find.text('Kıyasla'), const Offset(0, -500));
+    await tester.pumpAndSettle();
+    expect(find.text('Aynı parayla'), findsOneWidget);
+    await tester.drag(find.text('Aynı parayla'), const Offset(0, 500));
+    await tester.pumpAndSettle();
 
     await tester.tap(find.text('Portföy').last);
     await tester.pumpAndSettle();
-    expect(find.text('Eldekiler'), findsOneWidget);
+    expect(find.text('Eldekiler · 1'), findsOneWidget);
     expect(find.text('Demo Hisse Senedi Fonu'), findsOneWidget);
+
+    // Fona dokununca alımdan bu yana gelişim paneli açılır.
+    await tester.tap(find.text('Demo Hisse Senedi Fonu'));
+    await tester.pumpAndSettle();
+    expect(find.text('alımdan beri'), findsOneWidget);
+    expect(find.text('Getiri %'), findsOneWidget);
+    await tester.tapAt(const Offset(200, 20));
+    await tester.pumpAndSettle();
+
+    // Kısmi satıştan sonra Satılanlar sekmesi istatistikleri gösterir.
+    await container.read(transactionsProvider.notifier).add(FundTransaction(
+          id: '2',
+          fundCode: 'DHS',
+          fundName: 'Demo Hisse Senedi Fonu',
+          type: TxType.sell,
+          date: DateTime.now().subtract(const Duration(days: 30)),
+          units: 400,
+          unitPrice: 1.2,
+        ));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Satılanlar · 1'));
+    await tester.pumpAndSettle();
+    expect(find.text('Toplam gerçekleşen'), findsOneWidget);
+    expect(find.text('Kârlı'), findsOneWidget);
+    await tester.tap(find.text('Demo Hisse Senedi Fonu'));
+    await tester.pumpAndSettle();
+    expect(find.text('Satıştan sonra'), findsOneWidget);
+    await tester.tapAt(const Offset(200, 20));
+    await tester.pumpAndSettle();
 
     await tester.tap(find.text('Fonlar').last);
     await tester.pumpAndSettle();

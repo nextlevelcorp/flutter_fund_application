@@ -12,9 +12,12 @@ TEFAS API'sinin durumu ve veri kaynağı seçenekleri için: **[ARASTIRMA.md](AR
 | Null-safety öncesi Dart, `charts_flutter` (terk edilmiş) | Dart 3, Flutter 3.35, Material 3, açık/koyu tema |
 | Tek veri kaynağı: kapatılan SPK API'si | Değiştirilebilir kaynak: **TEFAS doğrudan**, **kendi JSON sunucunuz**, **demo** |
 | Her kayıt "tutar + tarih", fona tek alım | Pay adedi + birim fiyatlı **alım/satım işlemleri**: aynı fona çoklu alım, kısmi satış |
-| "Geçmiş birikimler" ayrı bir kutu | **Gerçekleşen kâr/zarar** ortalama maliyet yöntemiyle otomatik hesaplanır |
+| Portföyde fona basınca alımdan bu yana grafik | Aynısı, aşağıdan açılan panelde: **getiri % / değer** grafiği, alış-satış işaretleri, maliyet, aynı parayla altın/BIST/döviz kıyası |
+| "Geçmiş birikimler" sekmesi | **Satılanlar** sekmesi: toplam gerçekleşen, kârlı satış sayısı, ortalama getiri ve süre, en iyi/kötü satış, her satış için **satıştan sonra fonun ne yaptığı** ("satmasaydınız bugün") |
 | Her açılışta tüm veriler yeniden çekilir | Cihazda önbellek (liste 12 sa, fiyat 6 sa), çevrimdışıyken son veri gösterilir |
-| — | Portföy değeri ve maliyet grafiği (1A…Tümü), fon/kategori dağılımı, günlük değişim |
+| — | Ana sayfada portföyü **altın (gram ₺), BIST 100, dolar ve euro** ile aynı grafikte kıyaslama (1A…Tümü) ve "aynı parayla bunlara yatırsaydınız" tablosu |
+| — | Portföy değeri ve maliyet grafiği, dağılım, son gün değişimi |
+| — | Sade, tek renkli tasarım (Inter yazı tipi), açık/koyu tema |
 | — | Fon keşfi: tüm fonlar, arama, tür filtresi, dönemsel getiriye göre sıralama, izleme listesi |
 | — | Fon detayı: fiyat grafiği (1H…5Y), dönemsel getiriler, fon büyüklüğü, yatırımcı sayısı, kategori sırası |
 | — | En fazla 4 fonu aynı grafikte karşılaştırma |
@@ -36,13 +39,15 @@ flutter test
 ```
 lib/
   data/models/        Fon, fiyat noktası, işlem
-  data/sources/       FundDataSource arayüzü + TEFAS / statik JSON / demo kaynakları
+  data/sources/       FundDataSource arayüzü + TEFAS / statik JSON / demo kaynakları,
+                      BenchmarkSource (altın, BIST 100, dolar, euro)
   data/repository/    Önbellekli FundRepository, cihazda saklama (PortfolioStore)
-  domain/             Portföy hesapları (ortalama maliyet, gerçekleşen K/Z, zaman serisi)
+  domain/             Portföy hesapları (ortalama maliyet, gerçekleşen K/Z, zaman serisi,
+                      zaman ağırlıklı getiri, "aynı parayla" kıyas)
   state/              Riverpod sağlayıcıları
   ui/                 Ekranlar ve bileşenler
 tools/
-  sync_tefas.py               TEFAS → statik JSON betiği
+  sync_tefas.py               TEFAS (+ altın/BIST/döviz) → statik JSON betiği
   github-actions-sync.yml     Günlük senkron + GitHub Pages için iş akışı şablonu
 ```
 
@@ -76,11 +81,21 @@ varsayılan dalda (`main`) çalışır.
 
 Dosya biçimi `lib/data/sources/static_json_source.dart` başındaki açıklamada yazıyor.
 
+## Piyasa karşılaştırması nasıl hesaplanıyor?
+
+- **Grafik (Kıyasla):** Portföyün getirisi *zaman ağırlıklı* hesaplanır; yani sonradan
+  eklediğiniz para getiriyi şişirmez. Böylece portföy, altın ya da dolar gibi bir göstergeyle
+  aynı ölçekte (seçilen dönemin başına göre %) karşılaştırılır. Bu yüzden üstteki toplam
+  kâr/zarar yüzdesinden farklı olabilir.
+- **Aynı parayla:** Her fon alımınızda aynı gün aynı tutarda o göstergeden alınmış, her
+  satışınızda aynı tutar çekilmiş gibi hesaplanır; bugünkü değer gösterilir.
+- Veri: Yahoo Finance (USDTRY=X, EURTRY=X, XU100.IS, GC=F). Gram altın = ons (USD) × USD/TRY
+  ÷ 31,1035. Web sürümünde `benchmarks.json` her gün iş akışıyla güncellenir; mobil
+  uygulama doğrudan çeker. Resmî bir API değildir; kesilirse karşılaştırma gizlenir.
+
 ## Bilinen sınırlar
 
-- TEFAS uç noktaları belgelenmemiş. Geliştirme ortamından tefas.gov.tr'ye erişilemediği için
-  **canlı doğrulanmadı**; istek biçimleri açık kaynak kütüphanelerden alındı ve testlerde sahte
-  yanıtlarla sınandı.
+- TEFAS uç noktaları belgelenmemiş; haber verilmeden değişebilir.
 - TEFAS en fazla 5 yıllık fiyat veriyor. Daha eski alımlarda birim fiyatı elle girin.
 - Varlık dağılımı (`dagilimSiraliGetirT`) ve KAP raporları henüz eklenmedi.
 - Android/iOS derlemesi bu ortamda denenmedi (SDK yok). `flutter test` ve web derlemesi yapıldı.

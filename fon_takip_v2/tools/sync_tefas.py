@@ -5,6 +5,7 @@ Uygulamadaki "Kendi JSON sunucum" kaynağı bu dosyaları okur:
 
     <out>/funds.json            tüm fonlar + dönemsel getiriler
     <out>/history/<KOD>.json    takip edilen fonların günlük fiyatları (<= 5 yıl)
+    <out>/benchmarks.json       altın (gram ₺), BIST 100, USD/TRY, EUR/TRY (<= 5 yıl)
 
 Neden? Her telefonun TEFAS'a ayrı ayrı gitmesi yerine günde bir kez, tek bir
 yerden, yavaşça çekilir. TEFAS uç noktaları değişirse yalnızca bu betik
@@ -150,6 +151,75 @@ def period_for(last_date: str | None) -> int:
     return 60
 
 
+YAHOO = "https://query1.finance.yahoo.com/v8/finance/chart/{}"
+YAHOO_SYMBOLS = {"usd": "USDTRY=X", "eur": "EURTRY=X", "bist100": "XU100.IS", "goldUsd": "GC=F"}
+GRAMS_PER_OUNCE = 31.1034768
+
+
+def yahoo_series(session: requests.Session, symbol: str) -> list[list]:
+    """Yahoo grafik API'sinden 5 yıllık günlük kapanışlar: [["YYYY-MM-DD", fiyat], ...]."""
+    r = session.get(YAHOO.format(symbol), params={"range": "5y", "interval": "1d"}, timeout=30)
+    r.raise_for_status()
+    res = r.json()["chart"]["result"][0]
+    offset = int(res.get("meta", {}).get("gmtoffset") or 0)
+    closes = res["indicators"]["quote"][0].get("close") or []
+    by_day: dict[str, float] = {}
+    for ts, c in zip(res.get("timestamp") or [], closes):
+        if c is None or c <= 0:
+            continue
+        d = datetime.fromtimestamp(ts + offset, tz=timezone.utc).date().isoformat()
+        by_day[d] = round(float(c), 6)
+    return sorted([d, p] for d, p in by_day.items())
+
+
+def gold_gram_try(ounce_usd: list[list], usdtry: list[list]) -> list[list]:
+    """Gram altın (₺) = ons (USD) × USD/TRY ÷ 31,1035; o güne ya da öncesine ait son kur."""
+    out, j = [], 0
+    for d, p in ounce_usd:
+        while j + 1 < len(usdtry) and usdtry[j + 1][0] <= d:
+            j += 1
+        if not usdtry or usdtry[j][0] > d:
+            continue
+        out.append([d, round(p * usdtry[j][1] / GRAMS_PER_OUNCE, 4)])
+    return out
+
+
+def sync_benchmarks(out: Path) -> None:
+    """benchmarks.json'u günceller. Hata olursa eski dosyadaki seriler korunur."""
+    path = out / "benchmarks.json"
+    old = {}
+    if path.exists():
+        try:
+            old = json.loads(path.read_text()).get("series", {})
+        except (OSError, ValueError):
+            old = {}
+    session = requests.Session()
+    session.headers["User-Agent"] = "Mozilla/5.0 (fon-takip veri senkronu)"
+    raw: dict[str, list[list]] = {}
+    for key, sym in YAHOO_SYMBOLS.items():
+        try:
+            raw[key] = yahoo_series(session, sym)
+        except Exception as e:  # noqa: BLE001 - piyasa verisi isteğe bağlı
+            print(f"  ! {sym}: {e}", file=sys.stderr)
+        time.sleep(0.5)
+    series = {k: raw[k] for k in ("usd", "eur", "bist100") if len(raw.get(k, [])) > 1}
+    if raw.get("goldUsd") and raw.get("usd"):
+        gold = gold_gram_try(raw["goldUsd"], raw["usd"])
+        if len(gold) > 1:
+            series["gold"] = gold
+    for k, v in old.items():
+        series.setdefault(k, v)
+    if not series:
+        print("Piyasa verisi alınamadı.", file=sys.stderr)
+        return
+    path.write_text(json.dumps({
+        "updatedAt": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "source": "Yahoo Finance (resmi olmayan uç nokta)",
+        "series": series,
+    }, separators=(",", ":")))
+    print("Piyasa verisi: " + ", ".join(f"{k} {len(v)} gün" for k, v in sorted(series.items())))
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--out", default="public", help="çıktı klasörü")
@@ -159,11 +229,16 @@ def main() -> int:
     ap.add_argument("--delay", type=float, default=3.0, help="istekler arası saniye")
     ap.add_argument("--max-minutes", type=float, default=0,
                     help="bu süre dolunca yeni istek atma, eldekini yaz (0 = sınırsız)")
+    ap.add_argument("--skip-benchmarks", action="store_true",
+                    help="altın/BIST/döviz verisini güncelleme")
     args = ap.parse_args()
     started = time.monotonic()
 
     out = Path(args.out)
     (out / "history").mkdir(parents=True, exist_ok=True)
+    if not args.skip_benchmarks:
+        print("Piyasa verisi (altın, BIST 100, dolar, euro) çekiliyor…")
+        sync_benchmarks(out)
     api = Tefas(args.delay)
 
     print("Fon listesi çekiliyor…")

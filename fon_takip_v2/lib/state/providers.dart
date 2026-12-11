@@ -1,12 +1,16 @@
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../data/models/benchmark.dart';
 import '../data/models/fund.dart';
 import '../data/models/transaction.dart';
 import '../data/repository/fund_repository.dart';
 import '../data/repository/portfolio_store.dart';
+import '../data/sources/benchmark_source.dart';
 import '../data/sources/demo_source.dart';
 import '../data/sources/fund_data_source.dart';
 import '../data/sources/static_json_source.dart';
@@ -15,7 +19,8 @@ import '../domain/portfolio_calc.dart';
 
 /// `main()` içinde gerçek örnekle değiştirilir.
 final sharedPrefsProvider = Provider<SharedPreferences>(
-    (ref) => throw UnimplementedError('sharedPrefsProvider override edilmeli'));
+  (ref) => throw UnimplementedError('sharedPrefsProvider override edilmeli'),
+);
 
 // ---------------------------------------------------------------- Ayarlar
 
@@ -39,13 +44,12 @@ class AppSettings {
     String? staticUrl,
     ThemeMode? themeMode,
     bool? onboarded,
-  }) =>
-      AppSettings(
-        source: source ?? this.source,
-        staticUrl: staticUrl ?? this.staticUrl,
-        themeMode: themeMode ?? this.themeMode,
-        onboarded: onboarded ?? this.onboarded,
-      );
+  }) => AppSettings(
+    source: source ?? this.source,
+    staticUrl: staticUrl ?? this.staticUrl,
+    themeMode: themeMode ?? this.themeMode,
+    onboarded: onboarded ?? this.onboarded,
+  );
 }
 
 /// `flutter build web --dart-define=DATA_URL=data/` ile verilen, sayfaya
@@ -70,10 +74,12 @@ class SettingsNotifier extends Notifier<AppSettings> {
         : SourceKind.tefas;
     final savedUrl = p.getString('settings:staticUrl') ?? '';
     return AppSettings(
-      source: SourceKind.values.asNameMap()[p.getString('settings:source')] ??
+      source:
+          SourceKind.values.asNameMap()[p.getString('settings:source')] ??
           defaultSource,
       staticUrl: savedUrl.isNotEmpty ? savedUrl : hostedData,
-      themeMode: ThemeMode.values.asNameMap()[p.getString('settings:theme')] ??
+      themeMode:
+          ThemeMode.values.asNameMap()[p.getString('settings:theme')] ??
           ThemeMode.system,
       onboarded: p.getBool('settings:onboarded') ?? false,
     );
@@ -96,8 +102,9 @@ class SettingsNotifier extends Notifier<AppSettings> {
   }
 }
 
-final settingsProvider =
-    NotifierProvider<SettingsNotifier, AppSettings>(SettingsNotifier.new);
+final settingsProvider = NotifierProvider<SettingsNotifier, AppSettings>(
+  SettingsNotifier.new,
+);
 
 // ---------------------------------------------------------------- Veri
 
@@ -110,28 +117,86 @@ final dataSourceProvider = Provider<FundDataSource>((ref) {
   };
 });
 
-final repositoryProvider = Provider<FundRepository>((ref) =>
-    FundRepository(ref.watch(dataSourceProvider), ref.watch(sharedPrefsProvider)));
+final repositoryProvider = Provider<FundRepository>(
+  (ref) => FundRepository(
+    ref.watch(dataSourceProvider),
+    ref.watch(sharedPrefsProvider),
+  ),
+);
 
 final fundListProvider = FutureProvider<List<FundSummary>>(
-    (ref) => ref.watch(repositoryProvider).getFundList());
+  (ref) => ref.watch(repositoryProvider).getFundList(),
+);
 
 final fundHistoryProvider =
-    FutureProvider.family<List<PricePoint>, (String, FundPeriod)>((ref, arg) =>
-        ref.watch(repositoryProvider).getHistory(arg.$1, arg.$2));
+    FutureProvider.family<List<PricePoint>, (String, FundPeriod)>(
+      (ref, arg) => ref.watch(repositoryProvider).getHistory(arg.$1, arg.$2),
+    );
 
-final fundDetailProvider =
-    FutureProvider.family<FundDetail?, String>((ref, code) async {
+final fundDetailProvider = FutureProvider.family<FundDetail?, String>((
+  ref,
+  code,
+) async {
   final repo = ref.watch(repositoryProvider);
   final f = await repo.findFund(code);
   if (f == null) return null;
   return repo.getDetail(f);
 });
 
+// ---------------------------------------------------------------- Piyasalar
+
+final benchmarkSourceProvider = Provider<BenchmarkSource>((ref) {
+  final s = ref.watch(settingsProvider.select((s) => (s.source, s.staticUrl)));
+  return switch (s.$1) {
+    // Web'de Yahoo'ya tarayıcıdan erişilemez; yayınlanan veri varsa onu kullan.
+    SourceKind.tefas when kIsWeb && _bundledDataUrl.isNotEmpty =>
+      StaticBenchmarkSource(Uri.base.resolve(_bundledDataUrl).toString()),
+    SourceKind.tefas => YahooBenchmarkSource(),
+    SourceKind.staticJson when s.$2.isNotEmpty => StaticBenchmarkSource(s.$2),
+    _ => DemoBenchmarkSource(),
+  };
+});
+
+/// Altın / BIST 100 / dolar / euro serileri. 12 saat önbellekte tutulur;
+/// ağ hatasında eski önbellek kullanılır, o da yoksa boş döner.
+final benchmarksProvider = FutureProvider<BenchmarkSeries>((ref) async {
+  final src = ref.watch(benchmarkSourceProvider);
+  final prefs = ref.watch(sharedPrefsProvider);
+  final key = 'cache:${src.id}:bench';
+  BenchmarkSeries? cached;
+  DateTime? at;
+  final raw = prefs.getString(key);
+  if (raw != null) {
+    try {
+      cached = parseBenchmarksJson(jsonDecode(raw));
+      at = DateTime.tryParse(prefs.getString('$key:at') ?? '');
+    } catch (_) {}
+  }
+  final fresh =
+      at != null &&
+      DateTime.now().difference(at) < const Duration(hours: 12) &&
+      (cached?.isNotEmpty ?? false);
+  if (fresh) return cached!;
+  try {
+    final data = await src.fetch();
+    if (data.isEmpty) return cached ?? const {};
+    try {
+      await prefs.setString(key, encodeBenchmarks(data));
+      await prefs.setString('$key:at', DateTime.now().toIso8601String());
+    } catch (_) {
+      /* depolama dolu: yalnızca bellekte kalsın */
+    }
+    return data;
+  } catch (_) {
+    return cached ?? const {};
+  }
+});
+
 // ---------------------------------------------------------------- Portföy
 
-final portfolioStoreProvider =
-    Provider((ref) => PortfolioStore(ref.watch(sharedPrefsProvider)));
+final portfolioStoreProvider = Provider(
+  (ref) => PortfolioStore(ref.watch(sharedPrefsProvider)),
+);
 
 class TransactionsNotifier extends Notifier<List<FundTransaction>> {
   PortfolioStore get _store => ref.read(portfolioStoreProvider);
@@ -158,7 +223,8 @@ class TransactionsNotifier extends Notifier<List<FundTransaction>> {
 
 final transactionsProvider =
     NotifierProvider<TransactionsNotifier, List<FundTransaction>>(
-        TransactionsNotifier.new);
+      TransactionsNotifier.new,
+    );
 
 class WatchlistNotifier extends Notifier<Set<String>> {
   @override
@@ -177,12 +243,17 @@ class WatchlistNotifier extends Notifier<Set<String>> {
   }
 }
 
-final watchlistProvider =
-    NotifierProvider<WatchlistNotifier, Set<String>>(WatchlistNotifier.new);
+final watchlistProvider = NotifierProvider<WatchlistNotifier, Set<String>>(
+  WatchlistNotifier.new,
+);
 
 class PortfolioState {
-  const PortfolioState(this.snapshot, this.errors);
+  const PortfolioState(this.snapshot, this.errors, [this.histories = const {}]);
   final PortfolioSnapshot snapshot;
+
+  /// Portföydeki (satılmış olanlar dahil) her fonun ilk işlemden bu yana
+  /// fiyat geçmişi.
+  final Map<String, List<PricePoint>> histories;
 
   /// Fiyatı alınamayan fonlar → hata mesajı.
   final Map<String, String> errors;
@@ -200,12 +271,14 @@ final portfolioProvider = FutureProvider<PortfolioState>((ref) async {
   }
   final histories = <String, List<PricePoint>>{};
   final errors = <String, String>{};
-  await Future.wait(firstByCode.entries.map((e) async {
-    try {
-      histories[e.key] = await repo.getHistorySince(e.key, e.value);
-    } on DataSourceException catch (err) {
-      errors[e.key] = err.message;
-    }
-  }));
-  return PortfolioState(buildSnapshot(txs, histories), errors);
+  await Future.wait(
+    firstByCode.entries.map((e) async {
+      try {
+        histories[e.key] = await repo.getHistorySince(e.key, e.value);
+      } on DataSourceException catch (err) {
+        errors[e.key] = err.message;
+      }
+    }),
+  );
+  return PortfolioState(buildSnapshot(txs, histories), errors, histories);
 });

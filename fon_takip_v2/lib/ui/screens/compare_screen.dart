@@ -101,6 +101,7 @@ class _CompareScreenState extends ConsumerState<CompareScreen> {
                         height: 260,
                         showLeftAxis: true,
                         valueFormatter: Fmt.signedPct,
+                        axisFormatter: Fmt.axisPct,
                         series: series,
                       ),
               ),

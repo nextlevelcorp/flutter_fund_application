@@ -31,12 +31,24 @@ class TimeLineChart extends StatelessWidget {
     required this.valueFormatter,
     this.height = 220,
     this.showLeftAxis = false,
+    this.markers = const [],
+    this.zeroLine = false,
+    this.axisFormatter,
   });
+
+  /// Sol eksen etiketleri için kısa biçim (verilmezse [valueFormatter]).
+  final String Function(double)? axisFormatter;
 
   final List<ChartSeries> series;
   final String Function(double) valueFormatter;
   final double height;
   final bool showLeftAxis;
+
+  /// Dikey işaret çizgileri: (tarih, etiket, renk).
+  final List<(DateTime, String, Color)> markers;
+
+  /// 0 seviyesinde kesikli yatay çizgi (yüzde grafikleri için).
+  final bool zeroLine;
 
   @override
   Widget build(BuildContext context) {
@@ -46,8 +58,10 @@ class TimeLineChart extends StatelessWidget {
       return SizedBox(
         height: height,
         child: Center(
-          child: Text('Grafik için yeterli veri yok',
-              style: TextStyle(color: t.colorScheme.onSurfaceVariant)),
+          child: Text(
+            'Grafik için yeterli veri yok',
+            style: TextStyle(color: t.colorScheme.onSurfaceVariant),
+          ),
         ),
       );
     }
@@ -64,6 +78,10 @@ class TimeLineChart extends StatelessWidget {
       }
       maxX = max(maxX, x(s.points.last.$1));
     }
+    if (zeroLine) {
+      minY = min(minY, 0);
+      maxY = max(maxY, 0);
+    }
     final pad = (maxY - minY).abs() * 0.08 + (maxY.abs() * 0.001) + 1e-9;
 
     return SizedBox(
@@ -76,12 +94,44 @@ class TimeLineChart extends StatelessWidget {
           maxY: maxY + pad,
           clipData: const FlClipData.all(),
           gridData: FlGridData(
-            show: true,
+            show: showLeftAxis,
             drawVerticalLine: false,
             getDrawingHorizontalLine: (_) => FlLine(
-              color: t.colorScheme.outlineVariant.withValues(alpha: 0.4),
+              color: t.colorScheme.outlineVariant,
               strokeWidth: 1,
+              dashArray: [2, 4],
             ),
+          ),
+          extraLinesData: ExtraLinesData(
+            horizontalLines: [
+              if (zeroLine)
+                HorizontalLine(
+                  y: 0,
+                  color: t.colorScheme.outline.withValues(alpha: 0.6),
+                  strokeWidth: 1,
+                  dashArray: [4, 4],
+                ),
+            ],
+            verticalLines: [
+              for (final m in markers)
+                if (x(m.$1) >= 0 && x(m.$1) <= maxX)
+                  VerticalLine(
+                    x: x(m.$1),
+                    color: m.$3.withValues(alpha: 0.7),
+                    strokeWidth: 1,
+                    dashArray: [3, 3],
+                    label: VerticalLineLabel(
+                      show: m.$2.isNotEmpty,
+                      alignment: Alignment.topRight,
+                      padding: const EdgeInsets.only(left: 4, top: 2),
+                      style: t.textTheme.labelSmall?.copyWith(
+                        color: m.$3,
+                        fontWeight: FontWeight.w600,
+                      ),
+                      labelResolver: (_) => m.$2,
+                    ),
+                  ),
+            ],
           ),
           borderData: FlBorderData(show: false),
           titlesData: FlTitlesData(
@@ -90,12 +140,18 @@ class TimeLineChart extends StatelessWidget {
             leftTitles: AxisTitles(
               sideTitles: SideTitles(
                 showTitles: showLeftAxis,
-                reservedSize: 56,
+                reservedSize: 46,
                 getTitlesWidget: (v, meta) {
                   if (v == meta.min || v == meta.max) return const SizedBox();
-                  return Text(valueFormatter(v),
-                      style: t.textTheme.labelSmall
-                          ?.copyWith(color: t.colorScheme.onSurfaceVariant));
+                  return Text(
+                    (axisFormatter ?? valueFormatter)(v),
+                    maxLines: 1,
+                    softWrap: false,
+                    overflow: TextOverflow.fade,
+                    style: t.textTheme.labelSmall?.copyWith(
+                      color: t.colorScheme.onSurfaceVariant,
+                    ),
+                  );
                 },
               ),
             ),
@@ -112,8 +168,9 @@ class TimeLineChart extends StatelessWidget {
                     padding: const EdgeInsets.only(top: 6),
                     child: Text(
                       maxX > 120 ? Fmt.monthYear(d) : Fmt.dateShort(d),
-                      style: t.textTheme.labelSmall
-                          ?.copyWith(color: t.colorScheme.onSurfaceVariant),
+                      style: t.textTheme.labelSmall?.copyWith(
+                        color: t.colorScheme.onSurfaceVariant,
+                      ),
                     ),
                   );
                 },
@@ -123,7 +180,8 @@ class TimeLineChart extends StatelessWidget {
           lineTouchData: LineTouchData(
             handleBuiltInTouches: true,
             touchTooltipData: LineTouchTooltipData(
-              getTooltipColor: (_) => t.colorScheme.inverseSurface,
+              getTooltipColor: (_) => t.colorScheme.onSurface,
+              tooltipBorderRadius: BorderRadius.circular(10),
               fitInsideHorizontally: true,
               fitInsideVertically: true,
               getTooltipItems: (spots) => [
@@ -132,7 +190,8 @@ class TimeLineChart extends StatelessWidget {
                     '${i == 0 ? '${Fmt.date(origin.add(Duration(hours: (s.x * 24).round())))}\n' : ''}'
                     '${nonEmpty[s.barIndex].label}: ${valueFormatter(s.y)}',
                     TextStyle(
-                      color: t.colorScheme.onInverseSurface,
+                      color: t.colorScheme.surface,
+                      fontFamily: 'Inter',
                       fontSize: 12,
                       fontWeight: FontWeight.w600,
                     ),
@@ -146,7 +205,8 @@ class TimeLineChart extends StatelessWidget {
                 spots: [for (final p in s.points) FlSpot(x(p.$1), p.$2)],
                 isCurved: false,
                 color: s.color,
-                barWidth: s.dashed ? 1.5 : 2.2,
+                barWidth: s.dashed ? 1.4 : 2,
+                isStrokeCapRound: true,
                 dashArray: s.dashed ? [5, 4] : null,
                 dotData: const FlDotData(show: false),
                 belowBarData: BarAreaData(
@@ -155,7 +215,7 @@ class TimeLineChart extends StatelessWidget {
                     begin: Alignment.topCenter,
                     end: Alignment.bottomCenter,
                     colors: [
-                      s.color.withValues(alpha: 0.25),
+                      s.color.withValues(alpha: 0.14),
                       s.color.withValues(alpha: 0.0),
                     ],
                   ),
@@ -252,18 +312,24 @@ class AllocationDonut extends StatelessWidget {
                         width: 10,
                         height: 10,
                         decoration: BoxDecoration(
-                            color: s.$3,
-                            borderRadius: BorderRadius.circular(3)),
+                          color: s.$3,
+                          borderRadius: BorderRadius.circular(3),
+                        ),
                       ),
                       const SizedBox(width: 8),
                       Expanded(
-                        child: Text(s.$1,
-                            overflow: TextOverflow.ellipsis,
-                            style: t.textTheme.bodyMedium),
+                        child: Text(
+                          s.$1,
+                          overflow: TextOverflow.ellipsis,
+                          style: t.textTheme.bodyMedium,
+                        ),
                       ),
-                      Text(Fmt.pct(s.$2 / total * 100),
-                          style: t.textTheme.bodyMedium
-                              ?.copyWith(fontWeight: FontWeight.w600)),
+                      Text(
+                        Fmt.pct(s.$2 / total * 100),
+                        style: t.textTheme.bodyMedium?.copyWith(
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
                     ],
                   ),
                 ),
@@ -280,13 +346,23 @@ List<Color> chartPalette(BuildContext context) {
   final dark = Theme.of(context).brightness == Brightness.dark;
   return dark
       ? const [
-          Color(0xFF2DD4BF), Color(0xFF818CF8), Color(0xFFFBBF24),
-          Color(0xFFF472B6), Color(0xFF60A5FA), Color(0xFFA3E635),
-          Color(0xFFFB923C), Color(0xFFC084FC),
+          Color(0xFF2DD4BF),
+          Color(0xFF818CF8),
+          Color(0xFFFBBF24),
+          Color(0xFFF472B6),
+          Color(0xFF60A5FA),
+          Color(0xFFA3E635),
+          Color(0xFFFB923C),
+          Color(0xFFC084FC),
         ]
       : const [
-          Color(0xFF0F766E), Color(0xFF4F46E5), Color(0xFFD97706),
-          Color(0xFFDB2777), Color(0xFF2563EB), Color(0xFF65A30D),
-          Color(0xFFEA580C), Color(0xFF9333EA),
+          Color(0xFF0F766E),
+          Color(0xFF4F46E5),
+          Color(0xFFD97706),
+          Color(0xFFDB2777),
+          Color(0xFF2563EB),
+          Color(0xFF65A30D),
+          Color(0xFFEA580C),
+          Color(0xFF9333EA),
         ];
 }
