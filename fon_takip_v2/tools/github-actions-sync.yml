@@ -1,0 +1,51 @@
+# ŞABLON — bu dosya burada çalışmaz. Kullanmak için ayrı (tercihen yeni) bir
+# depoda `.github/workflows/sync.yml` olarak kopyalayın, `tools/sync_tefas.py`
+# dosyasını da o deponun köküne koyun ve Settings → Pages'te
+# "GitHub Actions" kaynağını seçin. Uygulamada Ayarlar → "Kendi JSON sunucum"
+# adresine https://<kullanici>.github.io/<depo> yazın.
+#
+# Not: GitHub, 60 gün commit almayan depolarda zamanlanmış iş akışlarını
+# duraklatır; bu iş akışı her gün veri commit'lediği için etkin kalır.
+
+name: TEFAS verisini guncelle
+
+on:
+  schedule:
+    # TEFAS fiyatları akşam açıklanır; 21:15 TSİ = 18:15 UTC, hafta içi.
+    - cron: "15 18 * * 1-5"
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: tefas-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    environment:
+      name: github-pages
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install requests
+      # funds.txt: takip ettiğiniz fon kodları, her satıra bir tane.
+      - run: python sync_tefas.py --out public --codes-file funds.txt --delay 3
+      - name: Veriyi commit'le
+        run: |
+          git config user.name "tefas-sync"
+          git config user.email "actions@users.noreply.github.com"
+          git add public
+          git diff --cached --quiet || git commit -m "veri: $(date -u +%F)"
+          git push
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: public
+      - uses: actions/deploy-pages@v4

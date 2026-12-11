@@ -1,0 +1,208 @@
+#!/usr/bin/env python3
+"""TEFAS'tan fon verisini çekip uygulamanın okuduğu statik JSON'u üretir.
+
+Uygulamadaki "Kendi JSON sunucum" kaynağı bu dosyaları okur:
+
+    <out>/funds.json            tüm fonlar + dönemsel getiriler
+    <out>/history/<KOD>.json    takip edilen fonların günlük fiyatları (<= 5 yıl)
+
+Neden? Her telefonun TEFAS'a ayrı ayrı gitmesi yerine günde bir kez, tek bir
+yerden, yavaşça çekilir. TEFAS uç noktaları değişirse yalnızca bu betik
+güncellenir; uygulamayı yeniden yayınlamak gerekmez.
+
+Kullanım:
+    pip install requests
+    python sync_tefas.py --out public --codes AAK,TTE,IPB
+    python sync_tefas.py --out public --codes-file funds.txt
+    python sync_tefas.py --out public --all          # tüm fonlar: çok uzun sürer
+
+İlk çalıştırmada her fon için 5 yıllık geçmiş (periyod=60) çekilir; sonraki
+çalıştırmalarda yalnızca son 1 ay çekilip mevcut dosyayla birleştirilir.
+
+UYARI: Bu uç noktalar TEFAS'ın web sitesinin kendi kullandığı, belgelenmemiş
+uç noktalardır (Nisan 2026 site yenilemesinden sonraki hâli). Haber verilmeden
+değişebilir; TEFAS robots.txt'de /api/ yolunu kapatmıştır ve kullanım
+koşullarını siz değerlendirmelisiniz. İstek hızını düşük tutun.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import time
+from datetime import date, datetime, timezone
+from pathlib import Path
+
+import requests
+
+BASE = "https://www.tefas.gov.tr/api/funds"
+HEADERS = {
+    "Content-Type": "application/json",
+    "Accept": "application/json, text/plain, */*",
+    "Accept-Language": "tr-TR,tr;q=0.9",
+    "User-Agent": "fon-takip-sync/1.0 (+kisisel kullanim)",
+}
+KINDS = ("YAT", "EMK", "BYF")
+RETURN_KEYS = {
+    "getiri1a": "m1",
+    "getiri3a": "m3",
+    "getiri6a": "m6",
+    "getiriyb": "ytd",
+    "getiri1y": "y1",
+    "getiri3y": "y3",
+    "getiri5y": "y5",
+}
+
+
+class Tefas:
+    def __init__(self, delay: float):
+        self.s = requests.Session()
+        self.s.headers.update(HEADERS)
+        self.delay = delay
+        self._last = 0.0
+
+    def post(self, endpoint: str, body: dict) -> list[dict]:
+        for attempt in range(4):
+            wait = self.delay - (time.monotonic() - self._last)
+            if wait > 0:
+                time.sleep(wait)
+            self._last = time.monotonic()
+            r = self.s.post(f"{BASE}/{endpoint}", json=body, timeout=30)
+            if r.status_code == 429:
+                # TEFAS ~45 sn engelliyor ve Retry-After göndermiyor.
+                print(f"  429 (hız sınırı), 60 sn bekleniyor…", file=sys.stderr)
+                time.sleep(60)
+                continue
+            r.raise_for_status()
+            try:
+                data = r.json()
+            except ValueError:
+                print("  JSON olmayan yanıt (WAF/bakım?), tekrar…", file=sys.stderr)
+                time.sleep(10 * (attempt + 1))
+                continue
+            if isinstance(data, dict):
+                if data.get("errorMessage"):
+                    raise RuntimeError(f"{endpoint}: {data['errorMessage']}")
+                return data.get("resultList") or []
+            return data if isinstance(data, list) else []
+        raise RuntimeError(f"{endpoint}: tekrar denemeler tükendi")
+
+
+def to_float(v) -> float | None:
+    if v is None:
+        return None
+    if isinstance(v, (int, float)):
+        return float(v)
+    s = str(v).strip()
+    if not s:
+        return None
+    if "," in s:
+        s = s.replace(".", "").replace(",", ".")
+    try:
+        return float(s)
+    except ValueError:
+        return None
+
+
+def fund_row(r: dict, kind: str) -> dict:
+    returns = {}
+    for src, dst in RETURN_KEYS.items():
+        v = to_float(r.get(src))
+        if v is not None:
+            returns[dst] = round(v, 4)
+    risk = to_float(r.get("riskDegeri"))
+    return {
+        "code": r["fonKodu"].strip().upper(),
+        "name": (r.get("fonUnvan") or "").strip(),
+        "kind": kind,
+        "category": (r.get("fonTurAciklama") or "").strip() or None,
+        "riskLevel": int(risk) if risk is not None else None,
+        "returns": returns,
+    }
+
+
+def history_rows(rows: list[dict]) -> list[list]:
+    out = {}
+    for r in rows:
+        t, p = r.get("tarih"), to_float(r.get("fiyat"))
+        if not t or p is None or p <= 0:
+            continue
+        out[str(t)[:10]] = p
+    return [[d, out[d]] for d in sorted(out)]
+
+
+def merge_history(old: list[list], new: list[list], keep_days: int = 365 * 5 + 10) -> list[list]:
+    m = {d: p for d, p in old}
+    m.update({d: p for d, p in new})
+    cutoff = date.fromordinal(date.today().toordinal() - keep_days).isoformat()
+    return [[d, m[d]] for d in sorted(m) if d >= cutoff]
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--out", default="public", help="çıktı klasörü")
+    ap.add_argument("--codes", default="", help="virgülle fon kodları")
+    ap.add_argument("--codes-file", help="her satırda bir fon kodu")
+    ap.add_argument("--all", action="store_true", help="tüm fonların geçmişini çek")
+    ap.add_argument("--delay", type=float, default=3.0, help="istekler arası saniye")
+    args = ap.parse_args()
+
+    out = Path(args.out)
+    (out / "history").mkdir(parents=True, exist_ok=True)
+    api = Tefas(args.delay)
+
+    print("Fon listesi çekiliyor…")
+    funds: dict[str, dict] = {}
+    for kind in KINDS:
+        rows = api.post("fonGetiriBazliBilgiGetir", {
+            "fonTipi": kind, "dil": "TR", "calismaTipi": 2,
+            "donemGetiri1a": "1", "donemGetiri3a": "1", "donemGetiri6a": "1",
+            "donemGetiriyb": "1", "donemGetiri1y": "1", "donemGetiri3y": "1",
+            "donemGetiri5y": "1",
+        })
+        for r in rows:
+            if r.get("fonKodu"):
+                f = fund_row(r, kind)
+                funds.setdefault(f["code"], f)
+        print(f"  {kind}: {len(rows)} fon")
+    if not funds:
+        print("Fon listesi boş geldi; çıkılıyor.", file=sys.stderr)
+        return 1
+
+    codes = {c.strip().upper() for c in args.codes.split(",") if c.strip()}
+    if args.codes_file:
+        codes |= {l.strip().upper() for l in Path(args.codes_file).read_text().splitlines()
+                  if l.strip() and not l.startswith("#")}
+    if args.all:
+        codes = set(funds)
+
+    failed = []
+    for i, code in enumerate(sorted(codes), 1):
+        path = out / "history" / f"{code}.json"
+        old = json.loads(path.read_text())["prices"] if path.exists() else []
+        periyod = 1 if old else 60
+        try:
+            rows = api.post("fonFiyatBilgiGetir",
+                            {"fonKodu": code, "dil": "TR", "periyod": periyod})
+        except Exception as e:  # noqa: BLE001 - bir fon diğerlerini durdurmasın
+            print(f"  [{i}/{len(codes)}] {code}: HATA {e}", file=sys.stderr)
+            failed.append(code)
+            continue
+        prices = merge_history(old, history_rows(rows))
+        path.write_text(json.dumps({"code": code, "prices": prices}, separators=(",", ":")))
+        if prices and code in funds:
+            funds[code]["price"] = prices[-1][1]
+        print(f"  [{i}/{len(codes)}] {code}: {len(prices)} gün")
+
+    (out / "funds.json").write_text(json.dumps({
+        "updatedAt": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "source": "tefas.gov.tr (resmi olmayan uç noktalar)",
+        "funds": sorted(funds.values(), key=lambda f: f["code"]),
+    }, ensure_ascii=False, separators=(",", ":")))
+    print(f"Tamam: {len(funds)} fon, {len(codes) - len(failed)} geçmiş dosyası.")
+    return 1 if failed and len(failed) == len(codes) else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
