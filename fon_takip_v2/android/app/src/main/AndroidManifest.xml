@@ -1,4 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- TEFAS / JSON sunucusundan veri almak için gerekli. -->
+    <uses-permission android:name="android.permission.INTERNET"/>
     <application
         android:label="Fon Takip"
         android:name="${applicationName}"
