@@ -30,6 +30,21 @@ class FundRepository {
 
   String get _prefix => 'cache:${source.id}';
 
+  /// Önbelleğe yazar. Web'de localStorage ~5 MB ile sınırlı; dolarsa eski fiyat
+  /// önbelleği silinip bir kez daha denenir, olmazsa yalnızca bellekte kalır.
+  Future<void> _persist(String key, String value) async {
+    try {
+      await _prefs.setString(key, value);
+    } catch (_) {
+      try {
+        for (final k in _prefs.getKeys().toList()) {
+          if (k.startsWith('$_prefix:hist:') && k != key) await _prefs.remove(k);
+        }
+        await _prefs.setString(key, value);
+      } catch (_) {/* önbelleksiz devam */}
+    }
+  }
+
   Future<T> _once<T>(String key, Future<T> Function() run) {
     final existing = _inflight[key];
     if (existing != null) return existing as Future<T>;
@@ -58,7 +73,7 @@ class FundRepository {
         try {
           final fresh = await source.fetchFundList();
           fresh.sort((a, b) => a.code.compareTo(b.code));
-          await _prefs.setString(
+          await _persist(
               key,
               jsonEncode({
                 'at': _now().toIso8601String(),
@@ -125,7 +140,7 @@ class FundRepository {
         final points = await source.fetchHistory(code, fetchPeriod);
         final c = _CachedHistory(_now(), fetchPeriod.coversDays, points);
         _history[code] = c;
-        await _prefs.setString(key, jsonEncode(c.toJson()));
+        await _persist(key, jsonEncode(c.toJson()));
         return _slice(points, period);
       } on DataSourceException {
         if (cached != null && cached.points.isNotEmpty) {

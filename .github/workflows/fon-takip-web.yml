@@ -1,0 +1,95 @@
+# Fon Takip v2 — web sürümü + günlük TEFAS verisi, GitHub Pages'te.
+#
+# 1) TEFAS'tan tüm fonların listesini ve fiyat geçmişini çeker
+#    (fon_takip_v2/tools/sync_tefas.py). Geçmiş, Actions önbelleğinde tutulur;
+#    her gün yalnızca son günler çekilir.
+# 2) Flutter web uygulamasını derler; veriyi yanına /data olarak koyar.
+# 3) GitHub Pages'e yayınlar. Uygulama web'de bu veriyi okur (tarayıcı TEFAS'a
+#    doğrudan bağlanamaz, CORS).
+#
+# Gerekli tek ayar: Settings → Pages → Build and deployment → Source:
+# "GitHub Actions". Gizli (private) depolarda Pages için GitHub Pro gerekir.
+
+name: Fon Takip web
+
+on:
+  push:
+    branches: [main, claude/stoic-brown-30nljf]
+    paths:
+      - "fon_takip_v2/**"
+      - ".github/workflows/fon-takip-web.yml"
+  schedule:
+    # TEFAS fiyatları akşam açıklanır: 21:20 TSİ (18:20 UTC), hafta içi.
+    # Not: zamanlanmış çalıştırma yalnızca varsayılan dalda (main) tetiklenir.
+    - cron: "20 18 * * 1-5"
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: fon-takip-pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Önceki veriyi önbellekten al
+        uses: actions/cache/restore@v4
+        with:
+          path: site-data
+          key: tefas-data-${{ github.run_id }}
+          restore-keys: tefas-data-
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: TEFAS verisini çek
+        run: |
+          pip install requests
+          python fon_takip_v2/tools/sync_tefas.py --out site-data --all --delay 1.0 --max-minutes 120
+
+      - name: Veriyi önbelleğe kaydet
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: site-data
+          key: tefas-data-${{ github.run_id }}
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.35.7
+          cache: true
+
+      - name: Web uygulamasını derle
+        working-directory: fon_takip_v2
+        run: |
+          flutter pub get
+          flutter test
+          flutter build web --release \
+            --base-href "/${{ github.event.repository.name }}/" \
+            --dart-define=DATA_URL=data/
+          cp -r ../site-data build/web/data
+          touch build/web/.nojekyll
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: fon_takip_v2/build/web
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

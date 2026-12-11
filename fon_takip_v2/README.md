@@ -50,6 +50,21 @@ Ekranlar veriyi yalnızca `FundDataSource` arayüzü üzerinden ister. Yeni bir 
 için (ör. lisanslı bir veri sağlayıcı) bu arayüzü uygulayan bir sınıf yazıp
 `state/providers.dart`'taki `dataSourceProvider`'a eklemek yeterli.
 
+## Web sürümü (iPhone dahil) — GitHub Actions + Pages
+
+Depodaki `.github/workflows/fon-takip-web.yml` iş akışı şunları yapar:
+1. TEFAS'tan tüm fonların listesini ve fiyat geçmişini çeker. İlk çalıştırma 5 yıllık
+   geçmişi alır; sonrakiler yalnızca eksik günleri çeker. Veri Actions önbelleğinde tutulur.
+2. Flutter web uygulamasını derler ve veriyi yanına `data/` olarak koyar.
+3. GitHub Pages'e yayınlar. Web uygulaması bu veriyi kendiliğinden kullanır.
+
+Açmak için Settings → Pages → Source: **GitHub Actions** seçin. Gizli depoda Pages için
+GitHub Pro gerekir. Adres: `https://<kullanıcı>.github.io/flutter_fund_application/`.
+iPhone'da Safari → Paylaş → **Ana Ekrana Ekle** ile uygulama gibi açılır.
+
+Zamanlanmış günlük güncelleme (hafta içi 21:20 TSİ) GitHub kuralı gereği yalnızca
+varsayılan dalda (`main`) çalışır.
+
 ## Kendi JSON sunucunuzu kurma (önerilen kaynak)
 
 1. Yeni bir GitHub deposu açın. `tools/sync_tefas.py` dosyasını depo köküne,

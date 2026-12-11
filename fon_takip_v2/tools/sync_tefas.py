@@ -139,6 +139,17 @@ def merge_history(old: list[list], new: list[list], keep_days: int = 365 * 5 + 1
     return [[d, m[d]] for d in sorted(m) if d >= cutoff]
 
 
+def period_for(last_date: str | None) -> int:
+    """Son kayıttan bugüne kadar olan boşluğu kapsayan en küçük TEFAS periyodu."""
+    if not last_date:
+        return 60
+    gap = (date.today() - date.fromisoformat(last_date)).days
+    for code, days in ((1, 28), (3, 90), (6, 180), (12, 360), (36, 1090)):
+        if gap <= days:
+            return code
+    return 60
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--out", default="public", help="çıktı klasörü")
@@ -146,7 +157,10 @@ def main() -> int:
     ap.add_argument("--codes-file", help="her satırda bir fon kodu")
     ap.add_argument("--all", action="store_true", help="tüm fonların geçmişini çek")
     ap.add_argument("--delay", type=float, default=3.0, help="istekler arası saniye")
+    ap.add_argument("--max-minutes", type=float, default=0,
+                    help="bu süre dolunca yeni istek atma, eldekini yaz (0 = sınırsız)")
     args = ap.parse_args()
+    started = time.monotonic()
 
     out = Path(args.out)
     (out / "history").mkdir(parents=True, exist_ok=True)
@@ -177,11 +191,21 @@ def main() -> int:
     if args.all:
         codes = set(funds)
 
-    failed = []
-    for i, code in enumerate(sorted(codes), 1):
+    # Geçmişi hiç olmayan fonlar önce: ilk çalıştırma süre bütçesine
+    # sığmazsa sonraki çalıştırmalar kaldığı yerden devam eder.
+    def has_history(c: str) -> bool:
+        return (out / "history" / f"{c}.json").exists()
+    ordered = sorted(codes, key=lambda c: (has_history(c), c))
+
+    failed, skipped = [], 0
+    for i, code in enumerate(ordered, 1):
+        if args.max_minutes and time.monotonic() - started > args.max_minutes * 60:
+            skipped = len(ordered) - i + 1
+            print(f"Süre bütçesi doldu; {skipped} fon sonraki çalıştırmaya kaldı.")
+            break
         path = out / "history" / f"{code}.json"
         old = json.loads(path.read_text())["prices"] if path.exists() else []
-        periyod = 1 if old else 60
+        periyod = period_for(old[-1][0] if old else None)
         try:
             rows = api.post("fonFiyatBilgiGetir",
                             {"fonKodu": code, "dil": "TR", "periyod": periyod})
@@ -191,17 +215,31 @@ def main() -> int:
             continue
         prices = merge_history(old, history_rows(rows))
         path.write_text(json.dumps({"code": code, "prices": prices}, separators=(",", ":")))
-        if prices and code in funds:
-            funds[code]["price"] = prices[-1][1]
-        print(f"  [{i}/{len(codes)}] {code}: {len(prices)} gün")
+        if i % 100 == 0 or i == len(ordered):
+            print(f"  [{i}/{len(ordered)}] {code}: {len(prices)} gün "
+                  f"({(time.monotonic() - started) / 60:.1f} dk)")
+
+    # Son fiyat ve günlük getiri: elde geçmişi olan her fon için.
+    for code, f in funds.items():
+        path = out / "history" / f"{code}.json"
+        if not path.exists():
+            continue
+        prices = json.loads(path.read_text())["prices"]
+        if prices:
+            f["price"] = prices[-1][1]
+            f["priceDate"] = prices[-1][0]
+        if len(prices) >= 2 and prices[-2][1]:
+            f["dailyReturn"] = round((prices[-1][1] / prices[-2][1] - 1) * 100, 4)
 
     (out / "funds.json").write_text(json.dumps({
         "updatedAt": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "source": "tefas.gov.tr (resmi olmayan uç noktalar)",
         "funds": sorted(funds.values(), key=lambda f: f["code"]),
     }, ensure_ascii=False, separators=(",", ":")))
-    print(f"Tamam: {len(funds)} fon, {len(codes) - len(failed)} geçmiş dosyası.")
-    return 1 if failed and len(failed) == len(codes) else 0
+    done = len(ordered) - len(failed) - skipped
+    print(f"Tamam: {len(funds)} fon, {done} geçmiş güncellendi, {len(failed)} hata, "
+          f"{skipped} ertelendi ({(time.monotonic() - started) / 60:.1f} dk).")
+    return 1 if ordered and done == 0 and not skipped else 0
 
 
 if __name__ == "__main__":

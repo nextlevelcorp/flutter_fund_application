@@ -48,6 +48,10 @@ class AppSettings {
       );
 }
 
+/// `flutter build web --dart-define=DATA_URL=data/` ile verilen, sayfaya
+/// göre göreli veri adresi.
+const _bundledDataUrl = String.fromEnvironment('DATA_URL');
+
 class SettingsNotifier extends Notifier<AppSettings> {
   SharedPreferences get _p => ref.read(sharedPrefsProvider);
 
@@ -55,11 +59,20 @@ class SettingsNotifier extends Notifier<AppSettings> {
   AppSettings build() {
     final p = ref.watch(sharedPrefsProvider);
     // Web'de TEFAS'a tarayıcıdan erişilemez (CORS), varsayılan demo olsun.
-    final defaultSource = kIsWeb ? SourceKind.demo : SourceKind.tefas;
+    // Web'de TEFAS'a tarayıcıdan erişilemez (CORS). Derlemede DATA_URL
+    // verildiyse (GitHub Pages yayını) uygulamayla birlikte yayınlanan JSON
+    // veriyi, verilmediyse demo veriyi kullan.
+    final hostedData = kIsWeb && _bundledDataUrl.isNotEmpty
+        ? Uri.base.resolve(_bundledDataUrl).toString()
+        : '';
+    final defaultSource = kIsWeb
+        ? (hostedData.isNotEmpty ? SourceKind.staticJson : SourceKind.demo)
+        : SourceKind.tefas;
+    final savedUrl = p.getString('settings:staticUrl') ?? '';
     return AppSettings(
       source: SourceKind.values.asNameMap()[p.getString('settings:source')] ??
           defaultSource,
-      staticUrl: p.getString('settings:staticUrl') ?? '',
+      staticUrl: savedUrl.isNotEmpty ? savedUrl : hostedData,
       themeMode: ThemeMode.values.asNameMap()[p.getString('settings:theme')] ??
           ThemeMode.system,
       onboarded: p.getBool('settings:onboarded') ?? false,
