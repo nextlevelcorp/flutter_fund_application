@@ -75,6 +75,11 @@ class Tefas:
                 print(f"  429 (hız sınırı), 60 sn bekleniyor…", file=sys.stderr)
                 time.sleep(60)
                 continue
+            if r.status_code >= 500 and attempt < 3:
+                print(f"  {r.status_code} (TEFAS geçici hata), {20 * (attempt + 1)} sn bekleniyor…",
+                      file=sys.stderr)
+                time.sleep(20 * (attempt + 1))
+                continue
             r.raise_for_status()
             try:
                 data = r.json()
@@ -229,6 +234,14 @@ def main() -> int:
     ap.add_argument("--delay", type=float, default=3.0, help="istekler arası saniye")
     ap.add_argument("--max-minutes", type=float, default=0,
                     help="bu süre dolunca yeni istek atma, eldekini yaz (0 = sınırsız)")
+    ap.add_argument("--fresh-hours", type=float, default=10,
+                    help="bu kadar saat içinde güncellenmiş fonları atla")
+    ap.add_argument("--block-after", type=int, default=8,
+                    help="art arda bu kadar hatada TEFAS engeli say ve bekle")
+    ap.add_argument("--cooldown", type=float, default=300,
+                    help="engelde beklenecek saniye")
+    ap.add_argument("--max-cooldowns", type=int, default=2,
+                    help="başarısız bekleme sayısı; aşılınca çalıştırmayı bitir")
     ap.add_argument("--skip-benchmarks", action="store_true",
                     help="altın/BIST/döviz verisini güncelleme")
     args = ap.parse_args()
@@ -243,18 +256,29 @@ def main() -> int:
 
     print("Fon listesi çekiliyor…")
     funds: dict[str, dict] = {}
-    for kind in KINDS:
-        rows = api.post("fonGetiriBazliBilgiGetir", {
-            "fonTipi": kind, "dil": "TR", "calismaTipi": 2,
-            "donemGetiri1a": "1", "donemGetiri3a": "1", "donemGetiri6a": "1",
-            "donemGetiriyb": "1", "donemGetiri1y": "1", "donemGetiri3y": "1",
-            "donemGetiri5y": "1",
-        })
-        for r in rows:
-            if r.get("fonKodu"):
-                f = fund_row(r, kind)
-                funds.setdefault(f["code"], f)
-        print(f"  {kind}: {len(rows)} fon")
+    try:
+        for kind in KINDS:
+            rows = api.post("fonGetiriBazliBilgiGetir", {
+                "fonTipi": kind, "dil": "TR", "calismaTipi": 2,
+                "donemGetiri1a": "1", "donemGetiri3a": "1", "donemGetiri6a": "1",
+                "donemGetiriyb": "1", "donemGetiri1y": "1", "donemGetiri3y": "1",
+                "donemGetiri5y": "1",
+            })
+            for r in rows:
+                if r.get("fonKodu"):
+                    f = fund_row(r, kind)
+                    funds.setdefault(f["code"], f)
+            print(f"  {kind}: {len(rows)} fon")
+    except Exception as e:  # noqa: BLE001
+        print(f"Fon listesi alınamadı ({e}).", file=sys.stderr)
+        funds = {}
+    if not funds and (out / "funds.json").exists():
+        # TEFAS bakımda/engelliyse önceki listeyle devam: fiyatlar yine denenir.
+        print("Önceki fon listesi kullanılıyor.", file=sys.stderr)
+        for f in json.loads((out / "funds.json").read_text())["funds"]:
+            for k in ("price", "priceDate", "dailyReturn"):
+                f.pop(k, None)
+            funds[f["code"]] = f
     if not funds:
         print("Fon listesi boş geldi; çıkılıyor.", file=sys.stderr)
         return 1
@@ -266,18 +290,52 @@ def main() -> int:
     if args.all:
         codes = set(funds)
 
-    # Geçmişi hiç olmayan fonlar önce: ilk çalıştırma süre bütçesine
-    # sığmazsa sonraki çalıştırmalar kaldığı yerden devam eder.
-    def has_history(c: str) -> bool:
-        return (out / "history" / f"{c}.json").exists()
-    ordered = sorted(codes, key=lambda c: (has_history(c), c))
+    # Sıra: en uzun süredir denenmemiş fon önce (geçmişi hiç olmayan en başta).
+    # TEFAS bir çalıştırmayı yarıda keserse sonraki çalıştırma kaldığı yerden
+    # devam eder; böylece hiçbir fon sürekli sona kalmaz.
+    def checked_at(c: str) -> str:
+        path = out / "history" / f"{c}.json"
+        if not path.exists():
+            return ""
+        try:
+            return json.loads(path.read_text()).get("checkedAt") or "0"
+        except ValueError:
+            return ""
+    stamps = {c: checked_at(c) for c in codes}
+    now = datetime.now(timezone.utc)
+    fresh_after = (now.timestamp() - args.fresh_hours * 3600)
 
-    failed, skipped = [], 0
+    def is_fresh(stamp: str) -> bool:
+        if len(stamp) < 10:
+            return False
+        try:
+            return datetime.fromisoformat(stamp).timestamp() > fresh_after
+        except ValueError:
+            return False
+    ordered = sorted((c for c in codes if not is_fresh(stamps[c])),
+                     key=lambda c: (stamps[c], c))
+    print(f"{len(ordered)} fon güncellenecek "
+          f"({len(codes) - len(ordered)} fon son {args.fresh_hours:g} saatte güncellendi).")
+
+    failed, skipped, streak, cooldowns = [], 0, 0, 0
     for i, code in enumerate(ordered, 1):
         if args.max_minutes and time.monotonic() - started > args.max_minutes * 60:
             skipped = len(ordered) - i + 1
             print(f"Süre bütçesi doldu; {skipped} fon sonraki çalıştırmaya kaldı.")
             break
+        if streak >= args.block_after:
+            # Art arda bağlantı hatası: TEFAS bu IP'yi geçici olarak engelledi.
+            if cooldowns >= args.max_cooldowns:
+                skipped = len(ordered) - i + 1
+                print(f"TEFAS bağlantıyı kesiyor; {skipped} fon sonraki "
+                      f"çalıştırmaya kaldı.", file=sys.stderr)
+                break
+            cooldowns += 1
+            print(f"  {streak} hata art arda: TEFAS engelliyor olabilir, "
+                  f"{args.cooldown:g} sn bekleniyor ({cooldowns}/{args.max_cooldowns})…",
+                  file=sys.stderr)
+            time.sleep(args.cooldown)
+            streak = 0
         path = out / "history" / f"{code}.json"
         old = json.loads(path.read_text())["prices"] if path.exists() else []
         periyod = period_for(old[-1][0] if old else None)
@@ -285,14 +343,21 @@ def main() -> int:
             rows = api.post("fonFiyatBilgiGetir",
                             {"fonKodu": code, "dil": "TR", "periyod": periyod})
         except Exception as e:  # noqa: BLE001 - bir fon diğerlerini durdurmasın
-            print(f"  [{i}/{len(codes)}] {code}: HATA {e}", file=sys.stderr)
+            print(f"  [{i}/{len(ordered)}] {code}: HATA {e}", file=sys.stderr)
             failed.append(code)
+            streak += 1
             continue
+        streak = 0
+        cooldowns = 0
         prices = merge_history(old, history_rows(rows))
-        path.write_text(json.dumps({"code": code, "prices": prices}, separators=(",", ":")))
+        path.write_text(json.dumps({
+            "code": code,
+            "checkedAt": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "prices": prices,
+        }, separators=(",", ":")))
         if i % 100 == 0 or i == len(ordered):
             print(f"  [{i}/{len(ordered)}] {code}: {len(prices)} gün "
-                  f"({(time.monotonic() - started) / 60:.1f} dk)")
+                  f"({(time.monotonic() - started) / 60:.1f} dk)", flush=True)
 
     # Son fiyat ve günlük getiri: elde geçmişi olan her fon için.
     for code, f in funds.items():
@@ -314,6 +379,9 @@ def main() -> int:
     done = len(ordered) - len(failed) - skipped
     print(f"Tamam: {len(funds)} fon, {done} geçmiş güncellendi, {len(failed)} hata, "
           f"{skipped} ertelendi ({(time.monotonic() - started) / 60:.1f} dk).")
+    missing = sum(1 for c in funds if not (out / "history" / f"{c}.json").exists())
+    if missing:
+        print(f"Henüz fiyat geçmişi olmayan fon: {missing}")
     return 1 if ordered and done == 0 and not skipped else 0
 
 

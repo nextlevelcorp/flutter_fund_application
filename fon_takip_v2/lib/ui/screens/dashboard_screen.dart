@@ -170,8 +170,9 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                   const _SectionTitle(
                     'Aynı parayla',
                     subtitle:
-                        'Fon alım-satımlarınızı aynı gün ve tutarla '
-                        'bunlarla yapsaydınız bugün',
+                        'Fonlara yatırdığınız her tutarı aynı gün bunlara '
+                        'yatırsaydınız; bir fonu sattığınızda da onun '
+                        'karşılığını aynı oranda satsaydınız',
                   ),
                   _SameMoney(s, txs, bms.value!),
                 ],
@@ -500,7 +501,10 @@ class _SameMoney extends StatelessWidget {
     final mine = SameFlowsOutcome(
       value: s.totalValue,
       totalIn: o0.totalIn,
-      totalOut: o0.totalOut,
+      totalOut: s.closedTrades.fold(0.0, (a, c) => a + c.proceeds),
+    );
+    final muted = t.textTheme.bodySmall?.copyWith(
+      color: t.colorScheme.onSurfaceVariant,
     );
     final all = [
       ('Portföyüm', t.colorScheme.onSurface, mine),
@@ -509,7 +513,16 @@ class _SameMoney extends StatelessWidget {
     final maxAbs = all.fold(0.0, (a, r) => max(a, r.$3.pnlPct.abs()));
 
     return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        Padding(
+          padding: const EdgeInsets.only(bottom: 6),
+          child: Text(
+            'Yatırılan ${Fmt.tl(o0.totalIn)}'
+            '${mine.totalOut > 0 ? ' · satışlarla çekilen ${Fmt.tl(mine.totalOut)}' : ''}',
+            style: muted,
+          ),
+        ),
         for (final r in all)
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 8),
@@ -563,7 +576,24 @@ class _SameMoney extends StatelessWidget {
                         fontFeatures: const [FontFeature.tabularFigures()],
                       ),
                     ),
-                    PnlText.pct(r.$3.pnlPct, style: t.textTheme.bodySmall),
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 170),
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerRight,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            PnlText.tl(r.$3.pnl, style: t.textTheme.bodySmall),
+                            Text(' · ', style: muted),
+                            PnlText.pct(
+                              r.$3.pnlPct,
+                              style: t.textTheme.bodySmall,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
                   ],
                 ),
               ],

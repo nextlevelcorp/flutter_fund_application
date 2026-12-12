@@ -108,8 +108,16 @@ class _PositionSheetState extends ConsumerState<_PositionSheet> {
     final p = state?.snapshot.positions
         .where((p) => p.code == widget.code)
         .firstOrNull;
-    if (state == null || p == null) {
+    if (state == null) {
       return const Center(child: CircularProgressIndicator());
+    }
+    if (p == null) {
+      return Center(
+        child: Text(
+          'Bu fonda kayıtlı işlem kalmadı.',
+          style: Theme.of(context).textTheme.bodyMedium,
+        ),
+      );
     }
     final history = state.histories[p.code] ?? const [];
     final fundTxs = txs.where((x) => x.fundCode == p.code).toList()
@@ -287,7 +295,33 @@ class _PositionSheetState extends ConsumerState<_PositionSheet> {
             ),
           ],
         ),
-        const SizedBox(height: 6),
+        const SizedBox(height: 26),
+        Text('İşlemler', style: t.textTheme.titleSmall),
+        const SizedBox(height: 2),
+        for (final x in fundTxs.reversed) _TxRow(x),
+        const SizedBox(height: 10),
+        Center(
+          child: TextButton.icon(
+            style: TextButton.styleFrom(foregroundColor: t.colorScheme.error),
+            icon: const Icon(Icons.delete_outline, size: 18),
+            label: const Text('Fonu portföyden kaldır'),
+            onPressed: () async {
+              final ok = await confirmDelete(
+                context,
+                title: '${p.code} portföyden kaldırılsın mı?',
+                message:
+                    'Bu fona ait ${fundTxs.length} işlemin tümü (geçmiş '
+                    'satışlar dahil) silinecek. Bu işlem geri alınamaz.',
+              );
+              if (ok && context.mounted) {
+                Navigator.pop(context);
+                await ref
+                    .read(transactionsProvider.notifier)
+                    .removeFund(p.code);
+              }
+            },
+          ),
+        ),
         Center(
           child: TextButton(
             onPressed: () {
@@ -486,6 +520,30 @@ class _ClosedTradeSheet extends ConsumerWidget {
           ),
         ],
         const SizedBox(height: 18),
+        if (c.txId.isNotEmpty)
+          Center(
+            child: TextButton.icon(
+              style: TextButton.styleFrom(
+                foregroundColor: t.colorScheme.error,
+              ),
+              icon: const Icon(Icons.delete_outline, size: 18),
+              label: const Text('Bu satışı sil'),
+              onPressed: () async {
+                final ok = await confirmDelete(
+                  context,
+                  title: 'Satış silinsin mi?',
+                  message:
+                      '${Fmt.date(c.sellDate)} tarihli ${c.code} satışı '
+                      'silinecek; satılan ${Fmt.units(c.units)} pay '
+                      'yeniden "Eldekiler"e döner.',
+                );
+                if (ok && context.mounted) {
+                  Navigator.pop(context);
+                  await ref.read(transactionsProvider.notifier).remove(c.txId);
+                }
+              },
+            ),
+          ),
         Center(
           child: TextButton(
             onPressed: () {
@@ -503,6 +561,112 @@ class _ClosedTradeSheet extends ConsumerWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+/// Silme onayı. Onaylanırsa `true`.
+Future<bool> confirmDelete(
+  BuildContext context, {
+  required String title,
+  required String message,
+}) async {
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (c) => AlertDialog(
+      title: Text(title),
+      content: Text(message),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(c, false),
+          child: const Text('Vazgeç'),
+        ),
+        FilledButton(
+          style: FilledButton.styleFrom(
+            backgroundColor: Theme.of(c).colorScheme.error,
+            foregroundColor: Theme.of(c).colorScheme.onError,
+          ),
+          onPressed: () => Navigator.pop(c, true),
+          child: const Text('Sil'),
+        ),
+      ],
+    ),
+  );
+  return ok == true;
+}
+
+/// Tek bir alım/satım satırı; sağdaki çöp kutusuyla silinir.
+class _TxRow extends ConsumerWidget {
+  const _TxRow(this.tx);
+  final FundTransaction tx;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final t = Theme.of(context);
+    final buy = tx.type == TxType.buy;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text.rich(
+                  TextSpan(
+                    children: [
+                      TextSpan(
+                        text: buy ? 'Alım' : 'Satış',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w600,
+                          color: buy ? null : t.colorScheme.error,
+                        ),
+                      ),
+                      TextSpan(text: '  ${Fmt.date(tx.date)}'),
+                    ],
+                  ),
+                  style: t.textTheme.bodyMedium,
+                ),
+                Text(
+                  '${Fmt.units(tx.units)} pay × ${Fmt.price(tx.unitPrice)}',
+                  style: t.textTheme.bodySmall?.copyWith(
+                    color: t.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Text(
+            Fmt.tl(tx.amount),
+            style: t.textTheme.bodyMedium?.copyWith(
+              fontWeight: FontWeight.w600,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+          IconButton(
+            tooltip: 'İşlemi sil',
+            visualDensity: VisualDensity.compact,
+            icon: Icon(
+              Icons.delete_outline,
+              size: 20,
+              color: t.colorScheme.onSurfaceVariant,
+            ),
+            onPressed: () async {
+              final ok = await confirmDelete(
+                context,
+                title: 'İşlem silinsin mi?',
+                message:
+                    '${Fmt.date(tx.date)} tarihli ${tx.fundCode} '
+                    '${buy ? 'alımı' : 'satışı'} '
+                    '(${Fmt.tl(tx.amount)}) silinecek.',
+              );
+              if (ok) {
+                await ref.read(transactionsProvider.notifier).remove(tx.id);
+              }
+            },
+          ),
+        ],
+      ),
     );
   }
 }

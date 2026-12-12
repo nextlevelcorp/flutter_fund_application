@@ -20,8 +20,11 @@ on:
       - ".github/workflows/fon-takip-web.yml"
   schedule:
     # TEFAS fiyatları akşam açıklanır: 21:20 TSİ (18:20 UTC), hafta içi.
+    # 06:20 TSİ'deki ikinci çalıştırma, TEFAS'ın akşam engellediği fonları
+    # tamamlar (son 10 saatte güncellenen fonlar atlanır).
     # Not: zamanlanmış çalıştırma yalnızca varsayılan dalda (main) tetiklenir.
     - cron: "20 18 * * 1-5"
+    - cron: "20 3 * * 2-6"
   workflow_dispatch: {}
 
 permissions:
@@ -52,9 +55,11 @@ jobs:
           python-version: "3.12"
 
       - name: TEFAS verisini çek
+        env:
+          PYTHONUNBUFFERED: "1"
         run: |
           pip install requests
-          python fon_takip_v2/tools/sync_tefas.py --out site-data --all --delay 1.0 --max-minutes 120
+          python fon_takip_v2/tools/sync_tefas.py --out site-data --all --delay 2.0 --max-minutes 140
 
       - name: Veriyi önbelleğe kaydet
         if: always()

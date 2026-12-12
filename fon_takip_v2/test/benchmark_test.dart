@@ -8,10 +8,10 @@ import 'package:fon_takip/data/sources/benchmark_source.dart';
 import 'package:fon_takip/domain/portfolio_calc.dart';
 
 FundTransaction tx(String id, TxType type, DateTime date, double units,
-        double price) =>
+        double price, {String code = 'AAA'}) =>
     FundTransaction(
       id: id,
-      fundCode: 'AAA',
+      fundCode: code,
       fundName: 'AAA Fonu',
       type: type,
       date: date,
@@ -111,6 +111,22 @@ void main() {
     expect(o.totalOut, 100);
     expect(o.value, closeTo(125, 1e-9)); // kalan 5 $ × 25
     expect(o.pnlPct, closeTo(125, 1e-9));
+  });
+
+  test('fon göstergeden çok kazansa da gösterge bakiyesi sıfırlanmaz', () {
+    final usd = [
+      PricePoint(DateTime(2026, 1, 1), 10),
+      PricePoint(DateTime(2026, 6, 1), 10),
+    ];
+    // A fonu 3 katına çıkıp tamamen satıldı, B fonu hâlâ elde.
+    final o = simulateSameFlows([
+      tx('1', TxType.buy, DateTime(2026, 1, 1), 100, 1, code: 'AAA'),
+      tx('2', TxType.buy, DateTime(2026, 1, 1), 100, 1, code: 'BBB'),
+      tx('3', TxType.sell, DateTime(2026, 2, 1), 100, 3, code: 'AAA'),
+    ], usd)!;
+    expect(o.totalIn, 200);
+    expect(o.totalOut, closeTo(100, 1e-9)); // A için alınan 10 $ satıldı
+    expect(o.value, closeTo(100, 1e-9)); // B için alınan 10 $ duruyor
   });
 
   test('satıştan sonra fiyat değişimi', () {

@@ -85,8 +85,19 @@ void main() {
     await tester.tap(find.text('Demo Hisse Senedi Fonu'));
     await tester.pumpAndSettle();
     expect(find.text('Satıştan sonra'), findsOneWidget);
-    await tester.tapAt(const Offset(200, 20));
+
+    // Yanlış girilen satış silinebilir; paylar Eldekiler'e döner.
+    await tester.scrollUntilVisible(
+      find.text('Bu satışı sil'),
+      200,
+      scrollable: find.byType(Scrollable).last,
+    );
+    await tester.tap(find.text('Bu satışı sil'));
     await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Sil'));
+    await tester.pumpAndSettle();
+    expect(find.text('Satılanlar · 0'), findsOneWidget);
+    expect(container.read(transactionsProvider).length, 1);
 
     await tester.tap(find.text('Fonlar').last);
     await tester.pumpAndSettle();

@@ -55,8 +55,11 @@ class ClosedTrade {
     required this.proceeds,
     required this.cost,
     required this.firstBuy,
+    this.txId = '',
   });
 
+  /// Bu satışı oluşturan işlemin kimliği (silmek için).
+  final String txId;
   final String code;
   final String name;
   final DateTime sellDate;
@@ -188,6 +191,7 @@ class _Ledger {
       proceeds: proceeds,
       cost: soldCost,
       firstBuy: firstBuy,
+      txId: t.id,
     );
   }
 }
@@ -361,8 +365,10 @@ class SameFlowsOutcome {
   double get pnlPct => totalIn == 0 ? 0 : pnl / totalIn * 100;
 }
 
-/// Her alımda aynı tutarla göstergeden alır, her satışta aynı tutarı
-/// göstergeden çeker. Gösterge verisi işlemleri kapsamıyorsa `null`.
+/// Her alımda aynı tutarla göstergeden alır. Bir fonun payının belli bir
+/// oranı satıldığında, o fon için alınmış gösterge payının da aynı oranı
+/// satılır (fonun satış tutarı kadar değil: aksi halde fon göstergeden çok
+/// kazandıysa gösterge bakiyesi sıfırlanırdı). Veri kapsamıyorsa `null`.
 SameFlowsOutcome? simulateSameFlows(
   List<FundTransaction> transactions,
   List<PricePoint> series,
@@ -374,22 +380,26 @@ SameFlowsOutcome? simulateSameFlows(
   )) {
     return null;
   }
-  final ledgers = <String, _Ledger>{};
-  var units = 0.0, totalIn = 0.0, totalOut = 0.0;
+  final fundUnits = <String, double>{};
+  final benchUnits = <String, double>{};
+  var totalIn = 0.0, totalOut = 0.0;
   for (final t in txs) {
     final price = priceOn(series, t.date)!;
-    final c = ledgers
-        .putIfAbsent(t.fundCode, () => _Ledger('', t.date))
-        .apply(t);
+    final held = fundUnits[t.fundCode] ?? 0;
     if (t.type == TxType.buy) {
-      units += t.amount / price;
+      fundUnits[t.fundCode] = held + t.units;
+      benchUnits[t.fundCode] = (benchUnits[t.fundCode] ?? 0) + t.amount / price;
       totalIn += t.amount;
-    } else if (c != null) {
-      final take = (c.proceeds / price).clamp(0.0, units);
-      units -= take;
+    } else if (held > _epsilon) {
+      final ratio = (t.units / held).clamp(0.0, 1.0);
+      final b = benchUnits[t.fundCode] ?? 0;
+      final take = b * ratio;
+      benchUnits[t.fundCode] = b - take;
+      fundUnits[t.fundCode] = held - held * ratio;
       totalOut += take * price;
     }
   }
+  final units = benchUnits.values.fold(0.0, (a, u) => a + u);
   return SameFlowsOutcome(
     value: units * series.last.price,
     totalIn: totalIn,

@@ -67,8 +67,17 @@ Açmak için Settings → Pages → Source: **GitHub Actions** seçin. Gizli dep
 GitHub Pro gerekir. Adres: `https://<kullanıcı>.github.io/flutter_fund_application/`.
 iPhone'da Safari → Paylaş → **Ana Ekrana Ekle** ile uygulama gibi açılır.
 
-Zamanlanmış günlük güncelleme (hafta içi 21:20 TSİ) GitHub kuralı gereği yalnızca
-varsayılan dalda (`main`) çalışır.
+Zamanlanmış güncelleme hafta içi 21:20 TSİ'de, ertesi sabah 06:20 TSİ'de bir kez
+daha çalışır; GitHub kuralı gereği yalnızca varsayılan dalda (`main`).
+
+TEFAS her fon için ayrı istek istiyor (~2.570 istek) ve aynı IP'den çok istek gelince
+bağlantıyı bir süre kesiyor. Betik bu yüzden:
+- en uzun süredir güncellenmemiş fonu önce çeker (`checkedAt`), son 10 saatte
+  güncellenenleri atlar; yarıda kalan iş bir sonraki çalıştırmada kaldığı yerden sürer;
+- art arda 8 bağlantı hatasında 5 dk bekler, iki beklemede de düzelmezse çalıştırmayı
+  bitirip kalan fonları sonraki çalıştırmaya bırakır;
+- TEFAS 5xx (bakım) dönerse birkaç kez tekrar dener; fon listesi hiç alınamazsa önceki
+  listeyle devam eder.
 
 ## Kendi JSON sunucunuzu kurma (önerilen kaynak)
 
